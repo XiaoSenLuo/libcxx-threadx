@@ -37,18 +37,35 @@ Baseline: LLVM `llvmorg-23.1.8`, ThreadX 6.5.2, picolibc 1.8.12
 
 ## Building
 
+Standard CMake multi-config project. Cross compilation goes through the
+provided toolchain file:
+
 ```sh
-cmake -G Ninja -B build -S . \
-  -DCMAKE_CXX_COMPILER=<clang>=21 \
+cmake -S . -B build -G "Ninja Multi-Config" \
+  -DCMAKE_TOOLCHAIN_FILE=cmake/armv7m-none-eabi.toolchain.cmake \
   -DLIBCXX_THREADX_PORT_INC_DIR=<threadx>/ports/cortex_m3/gnu/inc \
-  -DLIBCXX_THREADX_LIBCXX_INCLUDE_DIR=<libcxx-build>/include \
-  -DLIBCXX_THREADX_CONFIG_SITE_DIR=<libcxx-build>/include
+  -DLIBCXX_THREADX_LIBCXX_INCLUDE_DIR=<libcxx-headers> \
+  -DLIBCXX_THREADX_CONFIG_SITE_DIR=<dir-with-generated-__config_site>
+
+cmake --build build --config Release        # also: Debug, RelWithDebInfo, MinSizeRel
+cmake --install build --config Release --prefix <prefix>
 ```
 
-Consuming code must make `include/` visible on every compile that uses
-libc++ headers — use `clang --config=libcxx-threadx.cfg` from this
-directory. Omitting it fails loudly (`'__external_threading' file not
-found`), which is intentional.
+Configurations: `Debug`, `Release`, `RelWithDebInfo`, `MinSizeRel` (the
+project adds any of these missing from the generator's default list).
+Consuming projects can use the exported package:
+
+```cmake
+find_package(libcxx-threadx 1.0 REQUIRED)
+target_link_libraries(myapp PRIVATE libcxx-threadx::libcxx-threadx)
+# propagates: include/ on the include path and -mtp=soft on the compile
+# flags, so the TLS thread-pointer ABI stays consistent everywhere.
+```
+
+Consuming compiles that use libc++ headers must also make `include/`
+visible — `clang --config=libcxx-threadx.cfg` from this directory does
+that standalone. Omitting it fails loudly (`'__external_threading' file
+not found`), which is intentional.
 
 Configure libc++/libc++abi with (all upstream options, no patches):
 
