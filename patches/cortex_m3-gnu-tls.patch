@@ -1,0 +1,36 @@
+ThreadX 6.5.2 patch: initialize the thread pointer of a thread's first
+stack frame (Cortex-M/GNU ports).
+
+picolibc resolves ELF TLS accesses through the architecture thread
+pointer register (r9 on ARM32 with -mtp=soft). The Cortex-M GNU port
+builds a fresh thread's initial frame with r4-r11 zeroed (including r9),
+so the first TLS access in any thread not started through libc++'s
+trampoline would fault on a null thread pointer. Threads resumed after
+a suspend get r9 back through the normal r4-r11 save/restore, and
+std::thread installs its own TLS block via _set_tls() in the trampoline,
+so only this initial frame needs a usable default: the main thread's
+thread pointer, exposed by libc++ as _tx_libcpp_default_tp (see
+libcxx/src/support/threadx/thread.cpp). Kernel threads and threads
+created directly with tx_thread_create() therefore share the main
+thread's TLS block; std::thread threads get a per-thread block.
+
+Apply to every Cortex-M GNU port in use (cortex_m3 shown; cortex_m4,
+cortex_m7, cortex_m23, cortex_m33 ... carry the same initial frame).
+
+--- a/ports/cortex_m3/gnu/src/tx_thread_stack_build.S
++++ b/ports/cortex_m3/gnu/src/tx_thread_stack_build.S
+@@ -105,7 +105,12 @@
+     STR     r3, [r2, #4]                            // Store initial r4
+     STR     r3, [r2, #8]                            // Store initial r5
+     STR     r3, [r2, #12]                           // Store initial r6
+     STR     r3, [r2, #16]                           // Store initial r7
+     STR     r3, [r2, #20]                           // Store initial r8
+-    STR     r3, [r2, #24]                           // Store initial r9
++    LDR     r3, =_tx_libcpp_default_tp              // Default thread pointer
++    LDR     r3, [r3]                                //   for threads without their
++                                                    //   own TLS block (kernel
++                                                    //   threads, see README.md)
++    STR     r3, [r2, #24]                           // Store initial r9 (TP)
++    MOV     r3, #0                                  // Restore initial register value
+     STR     r3, [r2, #28]                           // Store initial r10
+     STR     r3, [r2, #32]                           // Store initial r11

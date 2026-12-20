@@ -1,0 +1,323 @@
+// -*- C++ -*-
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Eclipse ThreadX implementation of libc++'s internal threading API,
+// provided via the upstream LIBCXX_HAS_EXTERNAL_THREAD_API integration
+// point: libc++'s <__thread/support/external.h> forwards to this header,
+// which must provide the exact interface normally provided by
+// <__thread/support.h>. This is a native ThreadX backend, not a POSIX
+// compatibility layer. See README.md for the threading model, the
+// required ThreadX port patch and known limitations.
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef _LIBCXX_THREADX_EXTERNAL_THREADING_H
+#define _LIBCXX_THREADX_EXTERNAL_THREADING_H
+
+#include <__chrono/convert_to_timespec.h>
+#include <__chrono/duration.h>
+#include <__config>
+#include <cstdint>
+#include <ctime>
+#include <errno.h>
+#include <tx_api.h>
+
+#ifndef _LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER
+#  pragma GCC system_header
+#endif
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+using __libcpp_timespec_t = ::timespec;
+
+// Clock helpers provided by this library (see src/time.cpp). They expose
+// the clocks used by std::chrono over the ThreadX tick counter and are
+// shared with the timed waits below so that absolute timeouts and
+// system_clock use the same time source. The same time source also
+// backs the C clock_gettime()/nanosleep() implementations this library
+// provides, which picolibc declares but leaves to the board.
+_LIBCPP_EXPORTED_FROM_ABI unsigned long long __libcpp_threadx_monotonic_ns();
+_LIBCPP_EXPORTED_FROM_ABI unsigned long long __libcpp_threadx_realtime_ns();
+
+// Sets the wall-clock time (ns since the Unix epoch) reported by
+// system_clock; call once an RTC or equivalent time source is available.
+_LIBCPP_EXPORTED_FROM_ABI void __libcpp_threadx_set_realtime_ns(unsigned long long __ns);
+
+inline _LIBCPP_HIDE_FROM_ABI void __libcpp_threadx_yield_or_spin() {
+  if (tx_thread_identify() != TX_NULL)
+    tx_thread_sleep(1);
+  // In initialization (pre-scheduler) or ISR context there is nothing to
+  // yield to; a single-threaded caller waiting for a lazily-created
+  // object can only ever wait for itself, so a spin is safe there.
+}
+
+inline _LIBCPP_HIDE_FROM_ABI unsigned long long __libcpp_threadx_tick_ns() {
+  return 1000000000ULL / TX_TIMER_TICKS_PER_SECOND;
+}
+
+// Lazily creates the ThreadX object wrapped by a static-zero-initialized
+// wrapper: state 0 = uncreated, 1 = creating, 2 = ready. __create performs
+// the actual tx_*_create call; it must be a lambda rather than a function
+// pointer because ThreadX's create APIs are function-like macros under
+// error-checking builds.
+template <class _Create>
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_threadx_lazy_init(unsigned char* __state, _Create __create) {
+  unsigned char __expected = 0;
+  if (__atomic_compare_exchange_n(__state, &__expected, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
+    UINT __status = __create();
+    __atomic_store_n(__state, __status == TX_SUCCESS ? 2 : 0, __ATOMIC_RELEASE);
+    return __status == TX_SUCCESS ? 0 : EINVAL;
+  }
+  while (__atomic_load_n(__state, __ATOMIC_ACQUIRE) == 1)
+    __libcpp_threadx_yield_or_spin();
+  return __atomic_load_n(__state, __ATOMIC_ACQUIRE) == 2 ? 0 : EINVAL;
+}
+
+//
+// Mutex
+//
+// ThreadX has no statically-initializable mutex object, so the internal
+// mutex type wraps a TX_MUTEX with a lazily-created state byte. A
+// zero-initialized object is valid: the first lock triggers creation.
+// TX_MUTEX accepts relocking by the owning thread (it is recursive);
+// C++ makes that behavior undefined for std::mutex, so this is allowed.
+// Destruction is a no-op: ThreadX objects created here live in the
+// wrapped object's own storage and hold no external resources.
+//
+
+typedef struct __libcpp_threadx_mutex {
+  TX_MUTEX __tx_;
+  unsigned char __state_;
+} __libcpp_mutex_t;
+
+#define _LIBCPP_MUTEX_INITIALIZER {}
+
+typedef __libcpp_mutex_t __libcpp_recursive_mutex_t;
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_mutex_get(__libcpp_mutex_t* __m, ULONG __wait) {
+  int __ec = __libcpp_threadx_lazy_init(&__m->__state_, [&] {
+    return tx_mutex_create(&__m->__tx_, const_cast<CHAR*>("libcxx"), TX_INHERIT);
+  });
+  if (__ec)
+    return __ec;
+  return tx_mutex_get(&__m->__tx_, __wait) == TX_SUCCESS ? 0 : EINVAL;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int __libcpp_recursive_mutex_init(
+    __libcpp_recursive_mutex_t* __m) {
+  return __libcpp_threadx_lazy_init(&__m->__state_, [&] {
+    return tx_mutex_create(&__m->__tx_, const_cast<CHAR*>("libcxx"), TX_INHERIT);
+  });
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int
+__libcpp_recursive_mutex_lock(__libcpp_recursive_mutex_t* __m) {
+  return __libcpp_mutex_get(__m, TX_WAIT_FOREVER);
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS bool
+__libcpp_recursive_mutex_trylock(__libcpp_recursive_mutex_t* __m) {
+  return __libcpp_mutex_get(__m, TX_NO_WAIT) == 0;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int
+__libcpp_recursive_mutex_unlock(__libcpp_recursive_mutex_t* __m) {
+  return tx_mutex_put(&__m->__tx_) == TX_SUCCESS ? 0 : EINVAL;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_recursive_mutex_destroy(__libcpp_recursive_mutex_t*) { return 0; }
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int __libcpp_mutex_lock(__libcpp_mutex_t* __m) {
+  return __libcpp_mutex_get(__m, TX_WAIT_FOREVER);
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS bool __libcpp_mutex_trylock(__libcpp_mutex_t* __m) {
+  return __libcpp_mutex_get(__m, TX_NO_WAIT) == 0;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int __libcpp_mutex_unlock(__libcpp_mutex_t* __m) {
+  return tx_mutex_put(&__m->__tx_) == TX_SUCCESS ? 0 : EINVAL;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_mutex_destroy(__libcpp_mutex_t*) { return 0; }
+
+//
+// Condition Variable
+//
+// Implemented with a counting TX_SEMAPHORE and an atomic waiter count.
+// signal() puts one token when waiters are registered, broadcast() adds
+// tokens up to the registered waiter count via tx_semaphore_ceiling_put.
+// Surplus tokens (e.g. from waiters that were woken individually) are
+// allowed and only produce spurious wakeups, which std::condition_variable
+// permits.
+//
+
+typedef struct __libcpp_threadx_condvar {
+  TX_SEMAPHORE __tx_;
+  unsigned int __waiters_;
+  unsigned char __state_;
+} __libcpp_condvar_t;
+
+#define _LIBCPP_CONDVAR_INITIALIZER {}
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_condvar_init(__libcpp_condvar_t* __cv) {
+  return __libcpp_threadx_lazy_init(&__cv->__state_, [&] {
+    return tx_semaphore_create(&__cv->__tx_, const_cast<CHAR*>("libcxx"), 0);
+  });
+}
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_condvar_signal(__libcpp_condvar_t* __cv) {
+  int __ec = __libcpp_condvar_init(__cv);
+  if (__ec)
+    return __ec;
+  if (__atomic_load_n(&__cv->__waiters_, __ATOMIC_ACQUIRE) > 0)
+    tx_semaphore_put(&__cv->__tx_);
+  return 0;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_condvar_broadcast(__libcpp_condvar_t* __cv) {
+  int __ec = __libcpp_condvar_init(__cv);
+  if (__ec)
+    return __ec;
+  unsigned int __n = __atomic_load_n(&__cv->__waiters_, __ATOMIC_ACQUIRE);
+  for (unsigned int __i = 0; __i < __n; ++__i)
+    tx_semaphore_ceiling_put(&__cv->__tx_, __n);
+  return 0;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int
+__libcpp_condvar_wait(__libcpp_condvar_t* __cv, __libcpp_mutex_t* __m) {
+  int __ec = __libcpp_condvar_init(__cv);
+  if (__ec)
+    return __ec;
+  __atomic_fetch_add(&__cv->__waiters_, 1, __ATOMIC_ACQ_REL);
+  __libcpp_mutex_unlock(__m);
+  UINT __status = tx_semaphore_get(&__cv->__tx_, TX_WAIT_FOREVER);
+  __atomic_fetch_sub(&__cv->__waiters_, 1, __ATOMIC_ACQ_REL);
+  __libcpp_mutex_lock(__m);
+  return __status == TX_SUCCESS ? 0 : EINVAL;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI _LIBCPP_NO_THREAD_SAFETY_ANALYSIS int
+__libcpp_condvar_timedwait(__libcpp_condvar_t* __cv, __libcpp_mutex_t* __m, __libcpp_timespec_t* __ts) {
+  int __ec = __libcpp_condvar_init(__cv);
+  if (__ec)
+    return __ec;
+  unsigned long long __now_ns = __libcpp_threadx_realtime_ns();
+  long long __remain_ns       = (static_cast<long long>(__ts->tv_sec) * 1000000000LL + __ts->tv_nsec) -
+                          static_cast<long long>(__now_ns);
+  if (__remain_ns <= 0)
+    return ETIMEDOUT;
+  unsigned long long __ticks =
+      (static_cast<unsigned long long>(__remain_ns) + __libcpp_threadx_tick_ns() - 1) / __libcpp_threadx_tick_ns();
+  if (__ticks > TX_WAIT_FOREVER)
+    __ticks = TX_WAIT_FOREVER;
+  __atomic_fetch_add(&__cv->__waiters_, 1, __ATOMIC_ACQ_REL);
+  __libcpp_mutex_unlock(__m);
+  UINT __status = tx_semaphore_get(&__cv->__tx_, static_cast<ULONG>(__ticks));
+  __atomic_fetch_sub(&__cv->__waiters_, 1, __ATOMIC_ACQ_REL);
+  __libcpp_mutex_lock(__m);
+  return __status == TX_SUCCESS ? 0 : ETIMEDOUT;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_condvar_destroy(__libcpp_condvar_t*) { return 0; }
+
+//
+// Execute once
+//
+
+typedef unsigned int __libcpp_exec_once_flag;
+#define _LIBCPP_EXEC_ONCE_INITIALIZER 0u
+
+inline _LIBCPP_HIDE_FROM_ABI int __libcpp_execute_once(__libcpp_exec_once_flag* __flag, void (*__init_routine)()) {
+  unsigned int __expected = 0;
+  if (__atomic_compare_exchange_n(__flag, &__expected, 1u, false, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE)) {
+    __init_routine();
+    __atomic_store_n(__flag, 2u, __ATOMIC_RELEASE);
+    return 0;
+  }
+  while (__atomic_load_n(__flag, __ATOMIC_ACQUIRE) != 2u)
+    __libcpp_threadx_yield_or_spin();
+  return 0;
+}
+
+//
+// Thread id
+//
+
+typedef TX_THREAD* __libcpp_thread_id;
+
+inline _LIBCPP_HIDE_FROM_ABI bool __libcpp_thread_id_equal(__libcpp_thread_id __t1, __libcpp_thread_id __t2) {
+  return __t1 == __t2;
+}
+
+inline _LIBCPP_HIDE_FROM_ABI bool __libcpp_thread_id_less(__libcpp_thread_id __t1, __libcpp_thread_id __t2) {
+  return reinterpret_cast<::uintptr_t>(__t1) < reinterpret_cast<::uintptr_t>(__t2);
+}
+
+//
+// Thread
+//
+// The thread implementation lives in src/thread.cpp of this library.
+// __libcpp_thread_t holds a pointer to an internal control block that
+// embeds the TX_THREAD, the user stack, and per-thread storage for the
+// internal TLS key API.
+//
+
+#define _LIBCPP_NULL_THREAD (__libcpp_thread_t())
+
+typedef struct __libcpp_threadx_thread {
+  void* __impl_;
+} __libcpp_thread_t;
+
+inline _LIBCPP_HIDE_FROM_ABI bool __libcpp_thread_isnull(const __libcpp_thread_t* __t) {
+  return __t->__impl_ == nullptr;
+}
+
+int __libcpp_thread_create(__libcpp_thread_t* __t, void* (*__func)(void*), void* __arg);
+
+inline _LIBCPP_HIDE_FROM_ABI __libcpp_thread_id __libcpp_thread_get_current_id() { return tx_thread_identify(); }
+
+__libcpp_thread_id __libcpp_thread_get_id(const __libcpp_thread_t* __t);
+
+int __libcpp_thread_join(__libcpp_thread_t* __t);
+
+int __libcpp_thread_detach(__libcpp_thread_t* __t);
+
+inline _LIBCPP_HIDE_FROM_ABI void __libcpp_thread_yield() { tx_thread_relinquish(); }
+
+inline _LIBCPP_HIDE_FROM_ABI void __libcpp_thread_sleep_for(const chrono::nanoseconds& __ns) {
+  if (__ns.count() <= 0)
+    return;
+  unsigned long long __ticks =
+      (static_cast<unsigned long long>(__ns.count()) + __libcpp_threadx_tick_ns() - 1) / __libcpp_threadx_tick_ns();
+  tx_thread_sleep(static_cast<ULONG>(__ticks));
+}
+
+//
+// Thread local storage
+//
+// This is the internal key API used by libc++ itself (std::thread's
+// per-thread state and __cxa_thread_atexit), distinct from compiler
+// ELF TLS which is provided by picolibc directly.
+//
+
+typedef int __libcpp_tls_key;
+
+#define _LIBCPP_TLS_DESTRUCTOR_CC /* nothing */
+
+int __libcpp_tls_create(__libcpp_tls_key* __key, void (_LIBCPP_TLS_DESTRUCTOR_CC* __at_exit)(void*));
+
+void* __libcpp_tls_get(__libcpp_tls_key __key);
+
+int __libcpp_tls_set(__libcpp_tls_key __key, void* __p);
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // _LIBCXX_THREADX_EXTERNAL_THREADING_H
