@@ -125,6 +125,13 @@ if(LIBCXX_THREADX_ARM_TP_FLAGS)
     $<$<CXX_COMPILER_ID:Clang,GNU,AppleClang>:-mtp=soft>)
 endif()
 
+# Archive name: lib prefix + cxx-tx -> libcxx-tx.a (avoids the doubled
+# liblibcxx-threadx.a). The exported target name stays
+# libcxx-threadx::libcxx-threadx for consumers.
+set_target_properties(libcxx-threadx PROPERTIES
+  EXPORT_NAME libcxx-threadx
+  OUTPUT_NAME cxx-tx)
+
 # ---------------------------------------------------------------------------
 # Installation and package export
 # ---------------------------------------------------------------------------

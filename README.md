@@ -80,7 +80,7 @@ LIBCXX_ENABLE_MONOTONIC_CLOCK=ON
 ```
 
 and add this project's `include/` to their compile flags; final link
-order: `libc++.a libc++abi.a libcxx-threadx.a ThreadX picolibc`.
+order: `libc++.a libc++abi.a libcxx-tx.a ThreadX picolibc`.
 
 ## Threading model notes
 
