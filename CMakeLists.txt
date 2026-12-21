@@ -30,37 +30,6 @@ include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 # ---------------------------------------------------------------------------
-# Multi-config / build-type defaults
-# ---------------------------------------------------------------------------
-
-get_property(LIBCXX_THREADX_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-
-if(LIBCXX_THREADX_MULTI_CONFIG)
-    # Ninja Multi-Config defaults to only Debug/Release/RelWithDebInfo;
-    # add any missing standard configurations without dropping user-defined
-    # ones.
-    set(_libcxx_threadx_all_types Debug Release RelWithDebInfo MinSizeRel)
-    set(_libcxx_threadx_missing "")
-    foreach(_t IN LISTS _libcxx_threadx_all_types)
-        if(NOT _t IN_LIST CMAKE_CONFIGURATION_TYPES)
-            list(APPEND _libcxx_threadx_missing ${_t})
-        endif()
-    endforeach()
-    if(_libcxx_threadx_missing)
-        list(APPEND CMAKE_CONFIGURATION_TYPES ${_libcxx_threadx_missing})
-        set(CMAKE_CONFIGURATION_TYPES "${CMAKE_CONFIGURATION_TYPES}"
-            CACHE STRING "Configurations for libcxx-threadx" FORCE)
-    endif()
-    unset(_libcxx_threadx_all_types)
-    unset(_libcxx_threadx_missing)
-elseif(NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Release CACHE STRING
-        "Build type (single-config generators)" FORCE)
-    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY
-        STRINGS Debug Release RelWithDebInfo MinSizeRel)
-endif()
-
-# ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
 
