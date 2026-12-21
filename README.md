@@ -37,12 +37,43 @@ Baseline: LLVM `llvmorg-23.1.8`, ThreadX 6.5.2, picolibc 1.8.12
 
 ## Building
 
-Standard CMake multi-config project. Cross compilation goes through the
-provided toolchain file:
+The two builds reference each other only at the header level, so the
+apparent dependency cycle is broken by installing headers first:
+
+- libc++ compiled with `LIBCXX_HAS_EXTERNAL_THREAD_API=ON` needs this
+  project's `include/__external_threading` — declarations only, never
+  `libcxx-tx.a`;
+- this library compiles against libc++'s headers (`<__config>`,
+  `<chrono>`, the generated `__config_site`) — never `libc++.a`;
+- `include/` is static and checked in, so it exists before anything is
+  built.
+
+**Stage 1 — install the headers only** (nothing is compiled; no ThreadX
+or libc++ paths are required, host tools suffice):
+
+```sh
+cmake -S . -B build-hdr -G "Ninja Multi-Config" \
+  -DLIBCXX_THREADX_INSTALL_HEADER_ONLY=ON
+cmake --install build-hdr --config Release --prefix <hdr-prefix>
+```
+
+**Stage 2 — build libc++/libc++abi** with the option set below, adding
+`<__external_threading>`'s own includes to their compile flags:
+`-isystem <hdr-prefix>/include` (pointing at this source tree's
+`include/` works too — the header is identical) plus ThreadX's
+`-isystem <threadx>/common/inc` and `-isystem <port-inc-dir>`, since
+`<__external_threading>` itself includes `<tx_api.h>`. The exported
+package also provides `libcxx-threadx::header-only` (include path +
+`-mtp=soft`).
+
+**Stage 3 — build this library** against the libc++ build tree from
+stage 2. Standard CMake multi-config project; cross compilation goes
+through the provided toolchain file:
 
 ```sh
 cmake -S . -B build -G "Ninja Multi-Config" \
   -DCMAKE_TOOLCHAIN_FILE=cmake/armv7m-none-eabi.toolchain.cmake \
+  -DLIBCXX_THREADX_INSTALL_HEADER_ONLY=OFF \
   -DLIBCXX_THREADX_PORT_INC_DIR=<threadx>/ports/cortex_m3/gnu/inc \
   -DLIBCXX_THREADX_LIBCXX_INCLUDE_DIR=<libcxx-headers> \
   -DLIBCXX_THREADX_CONFIG_SITE_DIR=<dir-with-generated-__config_site>
@@ -60,6 +91,8 @@ find_package(libcxx-threadx 1.0 REQUIRED)
 target_link_libraries(myapp PRIVATE libcxx-threadx::libcxx-threadx)
 # propagates: include/ on the include path and -mtp=soft on the compile
 # flags, so the TLS thread-pointer ABI stays consistent everywhere.
+# libcxx-threadx::header-only provides just the interface (no library),
+# for builds that only need the declarations (e.g. the libc++ build).
 ```
 
 Consuming compiles that use libc++ headers must also make `include/`
@@ -79,8 +112,9 @@ LIBCXX_ENABLE_WIDE_CHARACTERS=OFF   LIBCXX_ENABLE_UNICODE=OFF
 LIBCXX_ENABLE_MONOTONIC_CLOCK=ON
 ```
 
-and add this project's `include/` to their compile flags; final link
-order: `libc++.a libc++abi.a libcxx-tx.a ThreadX picolibc`.
+plus `-isystem <hdr-prefix>/include` and the ThreadX include dirs on
+their compile flags (see stage 2); final link order: `libc++.a
+libc++abi.a libcxx-tx.a ThreadX picolibc`.
 
 ## Threading model notes
 
