@@ -7,7 +7,8 @@ a POSIX compatibility layer: only libc++'s internal `__libcpp_*`
 interfaces are implemented.
 
 Baseline: LLVM `llvmorg-23.1.8`, ThreadX 6.5.2, picolibc 1.8.12
-(ARM Cortex-M; `-mtp=soft`, thread pointer in r9).
+(ARM Cortex-M; `-mtp=soft`, thread pointer in r9). This project
+self-manages these sources — see *Self-managed dependencies* below.
 
 ## What the library provides
 
@@ -33,7 +34,8 @@ Baseline: LLVM `llvmorg-23.1.8`, ThreadX 6.5.2, picolibc 1.8.12
   on the first TLS access (e.g. `errno`) in any thread not started via
   this library. The patch installs `_tx_libcpp_default_tp` (provided by
   this library, initialized to the main thread's thread pointer) into
-  the initial frame. Apply to every Cortex-M GNU port in use.
+  the initial frame. Apply manually to every Cortex-M GNU port in use;
+  the self-managed download does not patch the ThreadX tree.
 
 ## Building
 
@@ -52,9 +54,8 @@ apparent dependency cycle is broken by installing headers first:
 or libc++ paths are required, host tools suffice):
 
 ```sh
-cmake -S . -B build-hdr -G "Ninja Multi-Config" \
-  -DLIBCXX_THREADX_INSTALL_HEADER_ONLY=ON
-cmake --install build-hdr --config Release --prefix <hdr-prefix>
+cmake -S . -B build-hdr -G Ninja -DLIBCXX_THREADX_INSTALL_HEADER_ONLY=ON
+cmake --install build-hdr --prefix <hdr-prefix>
 ```
 
 **Stage 2 — build libc++/libc++abi** with the option set below, adding
@@ -67,20 +68,55 @@ package also provides `libcxx-threadx::header-only` (include path +
 `-mtp=soft`).
 
 **Stage 3 — build this library** against the libc++ build tree from
-stage 2. Standard CMake multi-config project; cross compilation goes
-through the provided toolchain file:
+stage 2. Cross compilation goes through the provided toolchain file;
+the dependency headers are self-managed (see below), so the only
+required flags are:
 
 ```sh
-cmake -S . -B build -G "Ninja Multi-Config" \
+cmake -S . -B build -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=cmake/armv7m-none-eabi.toolchain.cmake \
-  -DLIBCXX_THREADX_INSTALL_HEADER_ONLY=OFF \
-  -DLIBCXX_THREADX_PORT_INC_DIR=<threadx>/ports/cortex_m3/gnu/inc \
-  -DLIBCXX_THREADX_LIBCXX_INCLUDE_DIR=<libcxx-headers> \
-  -DLIBCXX_THREADX_CONFIG_SITE_DIR=<dir-with-generated-__config_site>
+  -DLIBCXX_THREADX_INSTALL_HEADER_ONLY=OFF
 
-cmake --build build --config Release        # also: Debug, RelWithDebInfo, MinSizeRel
-cmake --install build --config Release --prefix <prefix>
+cmake --build build
+cmake --install build --prefix <prefix>
 ```
+
+## Self-managed dependencies
+
+The library only ever needs *headers* from llvm/libcxx, picolibc and
+ThreadX, and it fetches and configures them itself at configure time —
+which is also what breaks the apparent libc++ ↔ libcxx-threadx package
+cycle (vcpkg refuses dependency cycles). When the matching
+`LIBCXX_THREADX_*_DIR` cache variable is empty:
+
+1. the pinned upstream release archive is downloaded into
+   `LIBCXX_THREADX_EXTRA_DOWNLOAD_DIR` (default `<build>/download`;
+   set it to `$ENV{VCPKG_ROOT}/downloads` to share vcpkg's download
+   cache — archive names follow vcpkg's `<org>-<repo>-<ref>` scheme and
+   are SHA512-verified, matching hash → cache hit, no download);
+2. extracted under `<build>/deps/<name>/` (re-extracted automatically
+   if the archive hash changes, tracked via a stamp file);
+3. configured with the project's own build system, so the two generated
+   headers stay upstream-managed across version bumps:
+   - **libc++**: a standalone CMake configure of the extracted
+     `libcxx/` tree (compiler checks run on the cross compiler, nothing
+     is linked) generates `__config_site` with the option set from the
+     block below; `LIBCXX_THREADX_LIBC` (`picolibc`|`newlib`) selects
+     the C library markers via `RUNTIMES_USE_LIBC`;
+   - **picolibc**: `meson setup` with picolibc's own
+     `scripts/cross-arm-none-eabi.txt` cross file generates
+     `picolibc.h` (meson defaults, plus explicit
+     `thread-local-storage-api=true` and `newlib-global-errno=false`,
+     which this library's std::thread/TLS support is built around);
+   - **ThreadX**: headers only, no configuration.
+
+Stage 1 (header-only install) performs no downloads. Requirements in
+full-library mode: `meson`, `git` and `ninja` on PATH. Existing trees
+take precedence: pass `LIBCXX_THREADX_LIBCXX_INCLUDE_DIR`,
+`LIBCXX_THREADX_CONFIG_SITE_DIR`, `LIBCXX_THREADX_INC_DIR`,
+`LIBCXX_THREADX_PORT_INC_DIR` (with `LIBCXX_THREADX_TX_PORT`, default
+`cortex_m3/gnu`) or `LIBCXX_THREADX_PICOLIBC_INCLUDE_DIR` to skip the
+corresponding fetch.
 
 Configurations: `Debug`, `Release`, `RelWithDebInfo`, `MinSizeRel` (the
 project adds any of these missing from the generator's default list).
@@ -114,7 +150,10 @@ LIBCXX_ENABLE_MONOTONIC_CLOCK=ON
 
 plus `-isystem <hdr-prefix>/include` and the ThreadX include dirs on
 their compile flags (see stage 2); final link order: `libc++.a
-libc++abi.a libcxx-tx.a ThreadX picolibc`.
+libc++abi.a libcxx-tx.a ThreadX picolibc`. The self-managed flow
+generates `__config_site` with exactly this option set (see above), so
+consumers building against its headers match the libc++ you configure
+here.
 
 ## Threading model notes
 
