@@ -69,9 +69,9 @@ if(NOT "${LIBCXX_THREADX_LIBC}" MATCHES "^(picolibc|newlib)$")
     message(FATAL_ERROR "LIBCXX_THREADX_LIBC must be \"picolibc\" or \"newlib\", not \"${LIBCXX_THREADX_LIBC}\".")
 endif()
 
-set(LIBCXX_THREADX_LLVM_URL "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-23.1.8.tar.gz")
-set(LIBCXX_THREADX_LLVM_FILENAME "llvm-llvm-project-llvmorg-23.1.8.tar.gz")
-set(LIBCXX_THREADX_LLVM_SHA512 "dbb24becc9cfa76588d19e4ce277989e1a13a8018a1783e9a7945c1d112d1cc00672c5dcf244fb706eec841bab2d62e994020ce8154c00374a9fea3f810a51e9")
+set(LIBCXX_THREADX_LLVM_URL "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-19.1.7.tar.gz")
+set(LIBCXX_THREADX_LLVM_FILENAME "llvm-llvm-project-llvmorg-19.1.7.tar.gz")
+set(LIBCXX_THREADX_LLVM_SHA512 "775a3f7cdcc71c7a104f25d33094d82534f4d9fe0a227adeab12c51d3d579f7fdae2b8ba78c9c30b59ee55934d542241c8d2a090215adf14678354bd83aec9c7")
 set(LIBCXX_THREADX_PICOLIBC_URL "https://github.com/picolibc/picolibc/archive/refs/tags/1.8.12.tar.gz")
 set(LIBCXX_THREADX_PICOLIBC_FILENAME "picolibc-picolibc-1.8.12.tar.gz")
 set(LIBCXX_THREADX_PICOLIBC_SHA512 "b61117a57f398fd88ba24fdddd5853c824bfabf69596f04be26cdbb1002157f2f039d41d012a5cc50c524755ea33c3fe55365fc83f3d530dafd9025b815fc8db")
@@ -111,29 +111,37 @@ if(NOT LIBCXX_THREADX_INSTALL_HEADER_ONLY)
         if(NOT EXISTS "${_config_site_build_dir}/include/c++/v1/__config_site")
             message(STATUS "libcxx-threadx deps: configuring libc++ (generates __config_site)...")
             execute_process(
-                COMMAND "${CMAKE_COMMAND}" -S "${_llvm_src}/libcxx" -B "${_config_site_build_dir}"
-                    -G "${CMAKE_GENERATOR}"
-                    -DCMAKE_SYSTEM_NAME=Generic
-                    -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-                    -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-                    -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
-                    -DRUNTIMES_USE_LIBC=${LIBCXX_THREADX_LIBC}
-                    -DLIBCXX_CXX_ABI=none
-                    -DLIBCXX_INCLUDE_TESTS=OFF
-                    -DLIBCXX_ENABLE_THREADS=ON
-                    -DLIBCXX_HAS_EXTERNAL_THREAD_API=ON
-                    -DLIBCXXABI_ENABLE_THREADS=ON
-                    -DLIBCXXABI_HAS_EXTERNAL_THREAD_API=ON
-                    -DLIBCXX_ENABLE_MONOTONIC_CLOCK=ON
-                    -DLIBCXX_ENABLE_SHARED=OFF
-                    -DLIBCXX_ENABLE_FILESYSTEM=OFF
-                    -DLIBCXX_ENABLE_LOCALIZATION=OFF
-                    -DLIBCXX_ENABLE_RANDOM_DEVICE=OFF
-                    -DLIBCXX_ENABLE_UNICODE=OFF
-                    -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF
+                COMMAND "${CMAKE_COMMAND}" -S "${_llvm_src}/runtimes" -B "${_config_site_build_dir}"
+                -G "${CMAKE_GENERATOR}"
+                -DCMAKE_SYSTEM_NAME=Generic
+                -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
+                -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+                -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+                -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
+                -DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi
+                -DLIBCXX_CXX_ABI=none
+                -DLIBCXX_INCLUDE_TESTS=OFF
+                -DLIBCXX_ENABLE_THREADS=ON
+                -DLIBCXX_HAS_EXTERNAL_THREAD_API=ON
+                -DLIBCXX_ENABLE_MONOTONIC_CLOCK=ON
+                -DLIBCXX_ENABLE_SHARED=OFF
+                -DLIBCXX_ENABLE_FILESYSTEM=OFF
+                -DLIBCXX_ENABLE_LOCALIZATION=OFF
+                -DLIBCXX_ENABLE_RANDOM_DEVICE=OFF
+                -DLIBCXX_ENABLE_UNICODE=OFF
+                -DLIBCXX_ENABLE_TIME_ZONE_DATABASE=OFF
+                -DLIBCXX_ENABLE_EXCEPTIONS=OFF
+                -DLIBCXX_ENABLE_RTTI=OFF
+                -DLIBCXXABI_BAREMETAL=ON
+                -DLIBCXXABI_ENABLE_SHARED=OFF
+                -DLIBCXXABI_ENABLE_THREADS=ON
+                -DLIBCXXABI_HAS_EXTERNAL_THREAD_API=ON
+                -DLIBCXXABI_ENABLE_EXCEPTIONS=OFF
+                -DLIBCXXABI_USE_LLVM_UNWINDER=OFF
                 RESULT_VARIABLE _rc
-                OUTPUT_QUIET
-                ERROR_VARIABLE _err)
+                # OUTPUT_QUIET
+                ERROR_VARIABLE _err
+            )
             if(NOT _rc EQUAL 0 OR NOT EXISTS "${_config_site_build_dir}/include/c++/v1/__config_site")
                 message(FATAL_ERROR "Configuring libc++ failed (exit ${_rc}): ${_err}")
             endif()
@@ -194,11 +202,11 @@ if(NOT LIBCXX_THREADX_INSTALL_HEADER_ONLY)
                 message(STATUS "libcxx-threadx deps: configuring picolibc (meson)...")
                 execute_process(
                     COMMAND "${_libcxx_threadx_MESON}" setup "${_picolibc_build_dir}" "${_picolibc_src}"
-                        --cross-file "${_picolibc_src}/scripts/cross-arm-none-eabi.txt"
-                        -Dtests=false
-                        -Dthread-local-storage-api=true
-                        -Dnewlib-global-errno=false
-                        -Dsingle-thread=false
+                    --cross-file "${_picolibc_src}/scripts/cross-arm-none-eabi.txt"
+                    -Dtests=false
+                    -Dthread-local-storage-api=true
+                    -Dnewlib-global-errno=false
+                    -Dsingle-thread=false
                     RESULT_VARIABLE _rc
                     OUTPUT_QUIET
                     ERROR_VARIABLE _err)
