@@ -69,9 +69,9 @@ if(NOT "${LIBCXX_THREADX_LIBC}" MATCHES "^(picolibc|newlib)$")
     message(FATAL_ERROR "LIBCXX_THREADX_LIBC must be \"picolibc\" or \"newlib\", not \"${LIBCXX_THREADX_LIBC}\".")
 endif()
 
-set(LIBCXX_THREADX_LLVM_URL "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-19.1.7.tar.gz")
-set(LIBCXX_THREADX_LLVM_FILENAME "llvm-llvm-project-llvmorg-19.1.7.tar.gz")
-set(LIBCXX_THREADX_LLVM_SHA512 "775a3f7cdcc71c7a104f25d33094d82534f4d9fe0a227adeab12c51d3d579f7fdae2b8ba78c9c30b59ee55934d542241c8d2a090215adf14678354bd83aec9c7")
+set(LIBCXX_THREADX_LLVM_URL "https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-20.1.8.tar.gz")
+set(LIBCXX_THREADX_LLVM_FILENAME "llvm-llvm-project-llvmorg-20.1.8.tar.gz")
+set(LIBCXX_THREADX_LLVM_SHA512 "3db4660b629bd1b45fb5c3a10bb1bf4d78133dda60e44a9a34d3bc797b833985b94153195e3fcec31b6413ed0ed61439322a8da51d58629d0bf47e52e4c8ad94")
 set(LIBCXX_THREADX_PICOLIBC_URL "https://github.com/picolibc/picolibc/archive/refs/tags/1.8.12.tar.gz")
 set(LIBCXX_THREADX_PICOLIBC_FILENAME "picolibc-picolibc-1.8.12.tar.gz")
 set(LIBCXX_THREADX_PICOLIBC_SHA512 "b61117a57f398fd88ba24fdddd5853c824bfabf69596f04be26cdbb1002157f2f039d41d012a5cc50c524755ea33c3fe55365fc83f3d530dafd9025b815fc8db")
@@ -125,6 +125,7 @@ if(NOT LIBCXX_THREADX_INSTALL_HEADER_ONLY)
                 -DLIBCXX_HAS_EXTERNAL_THREAD_API=ON
                 -DLIBCXX_ENABLE_MONOTONIC_CLOCK=ON
                 -DLIBCXX_ENABLE_SHARED=OFF
+                -DLIBCXX_SHARED_OUTPUT_NAME=c++-shared
                 -DLIBCXX_ENABLE_FILESYSTEM=OFF
                 -DLIBCXX_ENABLE_LOCALIZATION=OFF
                 -DLIBCXX_ENABLE_RANDOM_DEVICE=OFF
@@ -134,10 +135,12 @@ if(NOT LIBCXX_THREADX_INSTALL_HEADER_ONLY)
                 -DLIBCXX_ENABLE_RTTI=OFF
                 -DLIBCXXABI_BAREMETAL=ON
                 -DLIBCXXABI_ENABLE_SHARED=OFF
+                -DLIBCXXABI_SHARED_OUTPUT_NAME=c++abi-shared
                 -DLIBCXXABI_ENABLE_THREADS=ON
                 -DLIBCXXABI_HAS_EXTERNAL_THREAD_API=ON
                 -DLIBCXXABI_ENABLE_EXCEPTIONS=OFF
                 -DLIBCXXABI_USE_LLVM_UNWINDER=OFF
+                -DLIBUNWIND_SHARED_OUTPUT_NAME=unwind-shared
                 RESULT_VARIABLE _rc
                 # OUTPUT_QUIET
                 ERROR_VARIABLE _err
